@@ -1,4 +1,4 @@
-"""MCP connector for "Nowości w archiwach".
+"""Archive Arrivals MCP connector (scaffold).
 
 Serves the same items.json the site reads, as three read-only tools.
 Run locally:   pip install "mcp>=2.3"  &&  python server.py            (stdio)
@@ -11,7 +11,7 @@ from mcp.server.mcpserver import MCPServer
 ITEMS_PATH = os.environ.get('ITEMS_PATH', os.path.join(os.path.dirname(__file__), '..', 'docs', 'items.json'))
 ITEMS_URL = os.environ.get('ITEMS_URL')  # e.g. the public items.json once hosted
 
-mcp = MCPServer('nowosci-w-archiwach', instructions='Read-only register of newly published archive material '
+mcp = MCPServer('archive-arrivals', instructions='Read-only register of newly published archive material '
                 '(indexes, scans, transcriptions) for Polish, Lithuanian, Belarusian and Ukrainian sources. Links and facts only.')
 
 
@@ -43,7 +43,9 @@ def list_new_items(since: str | None = None, until: str | None = None, source: s
                    year_from: int | None = None, year_to: int | None = None, limit: int = 50) -> list[dict]:
     """New archive material, newest first. Dates are YYYY-MM-DD. source is one of geneteka,
     genealogie-kresowe, szukajwarchiwach, wikisource. country is PL, LT, BY,
-    UA or XX. year_from/year_to keep items whose records overlap that span."""
+    UA or XX. year_from/year_to keep items whose records overlap that span. genealogie-kresowe
+    items are a private transcription project hosted by genealogie-kresowe.pl, not archive
+    publications: credit them as such (hosted_by); CDIAK in ref is only the archival reference."""
     out = []
     for i in _load()['items']:
         if i.get('kind') == 'notice':
