@@ -4,7 +4,10 @@ name: refresh
 on:
   schedule:
     - cron: '31 11 * * *'  # daily, 11:31 UTC
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:  # for a one-time look further back; the daily run uses the defaults
+      days: { description: 'Days back (max ~150)', default: '30' }
+      nac_months: { description: 'NAC monthly lists to read', default: '2' }
 permissions:
   contents: write
 concurrency: refresh
@@ -17,8 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q -r requirements.txt
-      - run: python -I collect.py --days 30
+      - run: python -I collect.py --days "${DAYS//[^0-9]/}" --nac-months "${NAC_MONTHS//[^0-9]/}"
         env:  # mailbox for the daily digest email; leave the secrets unset to skip it
+          DAYS: ${{ inputs.days || '30' }}
+          NAC_MONTHS: ${{ inputs.nac_months || '2' }}
           DIGEST_IMAP_HOST: ${{ secrets.DIGEST_IMAP_HOST }}
           DIGEST_IMAP_USER: ${{ secrets.DIGEST_IMAP_USER }}
           DIGEST_IMAP_PASSWORD: ${{ secrets.DIGEST_IMAP_PASSWORD }}
