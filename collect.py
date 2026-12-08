@@ -23,9 +23,13 @@ PAGES = {
     'geneteka': 'https://geneteka.genealodzy.pl/news.php',
     'genealogie-kresowe': 'https://genealogie-kresowe.pl/ksiegi/',
     'metryki': 'https://metryki.genealodzy.pl/opzo',  # Skanoteka: "Ostatnio zaktualizowane"
+    'archion': 'https://www.archion.de/de/archion-entdecken/alle-news/neue-digitalisate',
+    'szwa-aktualizacje': 'https://www.szukajwarchiwach.gov.pl/pl/strona_glowna?p_p_id=GaleriaGlowna_INSTANCE_OdLBkax03jo7'
+                         '&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_GaleriaGlowna_INSTANCE_OdLBkax03jo7_'
+                         'galeriaGlownaTabs=aktualizacje&_GaleriaGlowna_INSTANCE_OdLBkax03jo7_deltatab1Param=200',
     'geneteka-rejestry': 'https://geneteka.genealodzy.pl/rejestry.php?lang=pol&w=05ld&rid=B',  # lists all regions  # parish ids for direct links
 }
-FILES = {'metryki': 'opzo.html', 'geneteka': 'geneteka.html', 'genealogie-kresowe': 'gk.html', 'geneteka-rejestry': 'rejestry.html'}
+FILES = {'archion': 'archion.html', 'szwa-aktualizacje': 'szwa_akt.html', 'metryki': 'opzo.html', 'geneteka': 'geneteka.html', 'genealogie-kresowe': 'gk.html', 'geneteka-rejestry': 'rejestry.html'}
 
 REGION = {  # Geneteka region codes -> (label, country)
     'DS': ('dolnośląskie', 'PL'), 'KP': ('kujawsko-pomorskie', 'PL'), 'LB': ('lubelskie', 'PL'),
@@ -229,6 +233,98 @@ def nac_xlsx(path, month, max_per_fond_titles=3):
     return items
 
 
+# ---- Archion: "Neue Digitalisate" (last 4 weeks, per day and archive) --------------------
+DE_MONTH = {'Januar': 1, 'Februar': 2, 'März': 3, 'April': 4, 'Mai': 5, 'Juni': 6, 'Juli': 7, 'August': 8,
+            'September': 9, 'Oktober': 10, 'November': 11, 'Dezember': 12}
+ARCHION_EAST = re.compile(r'zentralarchiv|polen|litauen|lettland|russland|baltikum|ostpreu|westpreu|posen|'
+                          r'schlesien|pommern|galizien|wolhynien|ukraine|wei[sß]russ', re.I)
+ANCHOR = re.compile(r'<a [^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.S)
+
+
+def parse_archion(page, since):
+    """Only books from the former eastern provinces, Poland and the Baltics (most of Archion is
+    western Germany). One item per day, archive and parish, linking to the parish page."""
+    groups = {}
+    for sec in re.split(r'<h2>', page)[1:]:
+        dm = re.match(r'\s*(\d{1,2})\.\s*(\w+)\s+(\d{4})\s*</h2>', sec)
+        if not dm or dm[2] not in DE_MONTH:
+            continue
+        day = f'{dm[3]}-{DE_MONTH[dm[2]]:02d}-{int(dm[1]):02d}'
+        if day < since:
+            continue
+        for block in re.split(r'<h3>', sec)[1:]:
+            arch = text(re.sub(r'\s*\(\d+\)\s*$', '', block.split('</h3>')[0]))
+            for crumb in re.findall(r'<p class="digitized-breadcrumb[^"]*">(.*?)</p>', block, re.S):
+                links = [(u, text(t)) for u, t in ANCHOR.findall(crumb)]
+                if len(links) < 2 or not ARCHION_EAST.search(arch + ' ' + ' '.join(u + ' ' + t for u, t in links)):
+                    continue
+                parish_url, parish = links[-2]
+                g = groups.setdefault((day, arch, parish), dict(url=parish_url, path=[t for _, t in links[:-2]],
+                                                                 books=[], years=[]))
+                book = links[-1][1]
+                if len(g['books']) < 3:
+                    g['books'].append(book)
+                y0, y1 = years_of(book)
+                if y0:
+                    g['years'] += [y0, y1]
+                g.setdefault('n', 0)
+                g['n'] += 1
+    items = []
+    for (day, arch, parish), g in groups.items():
+        n = g['n']
+        items.append(dict(
+            id=iid('archion', day, arch, parish), source='archion', kind='scans', date=day, place=parish,
+            region=' / '.join(g['path']) or None,
+            country='LT' if re.search(r'litau', arch + ' '.join(g['path']), re.I) else 'PL',
+            what=f"{n} {pl(n, 'księga kościelna', 'księgi kościelne', 'ksiąg kościelnych')}: " + '; '.join(g['books']),
+            types=[], year_from=min(g['years']) if g['years'] else None,
+            year_to=max(g['years']) if g['years'] else None, ref=arch,
+            url=g['url'] if g['url'].startswith('https://www.archion.de/') else None,
+            announce_url=PAGES['archion']))
+    return items
+
+
+# ---- Szukaj w Archiwach home page, tab "Aktualizacje": the newest units with scans ----------
+SZWA_UNIT = re.compile(r'_Jednostka_id_jednostki=(\d+)">\s*<p class="opis[^"]*">\s*(.*?)\s*</p>.*?'
+                       r'class="daty-box">(.*?)</span>.*?<strong>Zespół</strong>:\s*(.*?)</div>.*?'
+                       r'<strong>Archiwum</strong>:\s*(.*?)</div>', re.S)
+
+
+def szwa_updates(page, seen, today, since):
+    """The tab shows no dates: a unit is dated by the day this job first saw it (kept in `seen`,
+    unit id -> day). One item per day, archive and fond, linking to the unit if it is the only one."""
+    i = page.find('id="galeriaGlownaAktualizacje"')
+    j = page.find('id="galeriaGlownaTwojeWyszukiwania"')
+    if i < 0:
+        return []
+    groups = {}
+    for uid, title, dates, fond, arch in SZWA_UNIT.findall(page[i:j if j > i else None]):
+        day = seen.setdefault(uid, today)
+        if day < since:
+            continue
+        title, dates, fond, arch = text(title), text(dates), text(fond), text(arch)
+        g = groups.setdefault((day, arch, fond), dict(units=[], titles=[], years=[]))
+        g['units'].append(uid)
+        if len(g['titles']) < 3 and title not in g['titles']:
+            g['titles'].append(title + (f' ({dates})' if dates else ''))
+        y0, y1 = years_of(dates)
+        if y0:
+            g['years'] += [y0, y1]
+    items = []
+    for (day, arch, fond), g in groups.items():
+        n = len(g['units'])
+        what = f"{n} {pl(n, 'jednostka', 'jednostki', 'jednostek')} ze skanami: " + '; '.join(g['titles'])
+        place = fond
+        items.append(dict(
+            id=iid('szwa-akt', day, arch, fond), source='szukajwarchiwach', kind='scans', date=day,
+            place=place, region=None, country='PL', what=what, types=[],
+            year_from=min(g['years']) if g['years'] else None,
+            year_to=max(g['years']) if g['years'] else None, ref=f'{arch}; {fond}',
+            url='https://www.szukajwarchiwach.gov.pl/jednostka/-/jednostka/' + g['units'][0],
+            announce_url=None))
+    return items
+
+
 # ---- uk.wikisource: new archive pages (Архів:<archive>/<fond>/<opis>[/<sprava>]) --------
 UA_ARCH = {  # archive abbreviation -> (Latin abbreviation, place used for watch matching)
     'ЦДІАК': ('CDIAK', 'Kijów'), 'ЦДІАЛ': ('CDIAL', 'Lwów'), 'ДАЛО': ('DALO', 'Lwów'),
@@ -356,10 +452,11 @@ def main(argv=None):
     items, failed = [], []
     for src, parse in [('geneteka', lambda p: parse_geneteka(p, since)),
                        ('genealogie-kresowe', lambda p: parse_gk(p, a.today)),
-                       ('metryki', lambda p: parse_metryki(p, since))]:
+                       ('metryki', lambda p: parse_metryki(p, since)),
+                       ('archion', lambda p: parse_archion(p, since))]:
         try:
             got = parse(get(src, a.from_dir))
-            if not got:
+            if not got and src != 'archion':  # Archion: most days nothing from the eastern regions
                 failed.append(src)
             items += got
         except Exception as e:  # one source down must not stop the others
@@ -382,6 +479,17 @@ def main(argv=None):
                 items += nac_xlsx(os.path.join(raw, f), m[1])
             except Exception as e:
                 failed.append('nac'); print(f'nac {f}: {e}', file=sys.stderr)
+    try:  # Szukaj w Archiwach, newest units (first-seen days kept in raw/szwa_seen.json)
+        sp = os.path.join(raw, 'szwa_seen.json')
+        seen = json.load(open(sp, encoding='utf-8')) if os.path.exists(sp) else {}
+        got = szwa_updates(get('szwa-aktualizacje', a.from_dir), seen, a.today, since)
+        seen = {k: v for k, v in seen.items() if v >= since}
+        json.dump(seen, open(sp, 'w', encoding='utf-8'), separators=(',', ':'))
+        if not got:
+            failed.append('szwa-aktualizacje')
+        items += got
+    except Exception as e:
+        failed.append('szwa-aktualizacje'); print(f'szwa-aktualizacje: {e}', file=sys.stderr)
     wp = os.path.join(raw, 'wikisource_new.json')
     if os.path.exists(wp):
         items += wikisource_new(json.load(open(wp, encoding='utf-8')), since)
