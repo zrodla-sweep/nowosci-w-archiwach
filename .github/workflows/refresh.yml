@@ -1,0 +1,34 @@
+# Nightly refresh: reads each source's public page once, updates docs/items.json, commits.
+# Needs no secrets: it uses only the built-in GITHUB_TOKEN to push to this repository.
+name: refresh
+on:
+  schedule:
+    - cron: '31 11 * * *'  # daily, 11:31 UTC
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: refresh
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q -r requirements.txt
+      - run: python -I collect.py --days 30
+        env:  # mailbox for the daily digest email; leave the secrets unset to skip it
+          DIGEST_IMAP_HOST: ${{ secrets.DIGEST_IMAP_HOST }}
+          DIGEST_IMAP_USER: ${{ secrets.DIGEST_IMAP_USER }}
+          DIGEST_IMAP_PASSWORD: ${{ secrets.DIGEST_IMAP_PASSWORD }}
+          DIGEST_FROM: ${{ secrets.DIGEST_FROM }}
+      - name: Commit if changed
+        run: |
+          mkdir -p raw
+          git add docs/items.json raw
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -qm "Refresh $(date -u +%F)"
+          git push
