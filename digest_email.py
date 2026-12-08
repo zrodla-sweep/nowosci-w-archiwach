@@ -179,6 +179,11 @@ def parse(text, msg_date=None):
         it = dict(id=item_id, source=src, kind=kind, date=head['date'], place=place, region=region,
                   country=country, what=what, types=[], year_from=y0, year_to=y1, ref=ref,
                   url=own[0] if own else None, announce_url=None, via=via, _default=default_url)
+        if src == 'other':  # a source with no adapter yet: keep its name so the item says where it is
+            # only a site address from the line's source column, never the announcer's name
+            name = re.sub(r'^https?://(www\.)?', '', where.split(';')[0].strip().lower()).split('/')[0]
+            if len(cols) > 2 and re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}', name) and not SKIP.search(name):
+                it['source_name'] = name
         head['items'].append(it)
         items.append(it)
     # links given for a whole post: one link serves all its lines, or one per line in order
