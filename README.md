@@ -11,9 +11,10 @@ stronę internetową albo pytać o niego asystenta AI przez dołączony konektor
 | --- | --- | --- |
 | Geneteka | Nowe indeksy ksiąg | `geneteka.genealodzy.pl/news.php` |
 | Staropolskie Księgi Sądowe | Nowe transkrypcje ksiąg sądowych (CDIAK, Kijów) | `genealogie-kresowe.pl/ksiegi/` |
+| Skanoteka (Metryki PTG) | Nowe i uzupełnione zespoły skanów | `metryki.genealodzy.pl/opzo` |
 | Szukaj w Archiwach | Jednostki nowo zeskanowane przez archiwa państwowe | miesięczny arkusz NAC `swa_nowe_skany_RRRR-MM.xlsx` |
 | Wikiźródła (uk) | Nowe strony zespołów, opisów i spraw | API MediaWiki, przestrzeń `Архів:` |
-| Wszystkie źródła z codziennego przeglądu: FamilySearch, GenBaza, Projekt Mazury, LVIA (EAIS), Skanoteka, Anteacta, AGAD, AAN, NAC i ponad 30 archiwów państwowych oraz grupy genealogiczne | Nowe skany i indeksy ogłaszane poza stronami źródeł | codzienny e-mail z przeglądem (niżej) |
+| Wszystkie źródła z codziennego przeglądu: FamilySearch, GenBaza, Projekt Mazury, LVIA (EAIS), Skanoteka, Anteacta, AGAD, AAN, NAC i ponad 30 archiwów państwowych oraz grupy genealogiczne | Nowe skany i indeksy ogłaszane poza stronami źródeł | opcjonalna skrzynka z ogłoszeniami (niżej) |
 
 Każda strona jest pobierana raz dziennie, z nagłówkiem User-Agent wskazującym to repozytorium.
 Zapisywane są tylko fakty i linki: żadne skany nie są kopiowane, nazwiska indeksujących są

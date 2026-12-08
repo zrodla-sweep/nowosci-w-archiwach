@@ -22,9 +22,10 @@ UA = f'NowosciWArchiwach/0.1 (daily digest of new archival material, one request
 PAGES = {
     'geneteka': 'https://geneteka.genealodzy.pl/news.php',
     'genealogie-kresowe': 'https://genealogie-kresowe.pl/ksiegi/',
+    'metryki': 'https://metryki.genealodzy.pl/opzo',  # Skanoteka: "Ostatnio zaktualizowane"
     'geneteka-rejestry': 'https://geneteka.genealodzy.pl/rejestry.php?lang=pol&w=05ld&rid=B',  # lists all regions  # parish ids for direct links
 }
-FILES = {'geneteka': 'geneteka.html', 'genealogie-kresowe': 'gk.html', 'geneteka-rejestry': 'rejestry.html'}
+FILES = {'metryki': 'opzo.html', 'geneteka': 'geneteka.html', 'genealogie-kresowe': 'gk.html', 'geneteka-rejestry': 'rejestry.html'}
 
 REGION = {  # Geneteka region codes -> (label, country)
     'DS': ('dolnośląskie', 'PL'), 'KP': ('kujawsko-pomorskie', 'PL'), 'LB': ('lubelskie', 'PL'),
@@ -103,6 +104,38 @@ def parse_gk(page, today):
                           date=today, place=GK_PLACE.get(adj, adj.capitalize()), region='Ukraina',
                           country='UA', what=title, types=['court'], year_from=y0, year_to=y1,
                           ref=f'CDIAK f. {f}, op. {o}, spr. {s}', url=url, announce_url=PAGES['genealogie-kresowe']))
+    return items
+
+
+SK_ROW = re.compile(r'opnw-id(\d+)".*?class="center date">\s*(\d\d)\.(\d\d)\.(\d{4})\s*<.*?<td class="center">(.*?)</td>'
+                    r'.*?/id\d+">\s*([^<]*?)\s*</a>.*?/id\d+">\s*([^<]*?)\s*</a>', re.S)
+
+
+def sk_place(name):
+    """'Akta stanu cywilnego parafii rzymskokatolickiej Tyczyn' -> 'Tyczyn'."""
+    n = re.sub(r'^(Akta stanu cywilnego|Urząd Stanu Cywilnego|Księgi metrykalne|Akta metrykalne)\s*', '', name, flags=re.I)
+    n = re.sub(r'^(parafii|okręgu bóżniczego|gminy wyznaniowej \S+|gminy|miasta|kościoła)\s+', '', n, flags=re.I)
+    n = re.sub(r'^(\S*(katolick|prawosławn|ewangelick|mariawick|augsbursk|reformowan|unick|staroobrzędow|żydowsk|mojżeszow)\S*\s+)+',
+               '', n, flags=re.I)
+    n = re.sub(r'^w\s+', '', n)
+    return n.strip(' .') or name
+
+
+def parse_metryki(page, since):
+    """Skanoteka (metryki.genealodzy.pl) list of recently updated fonds: one item per fond and day."""
+    items = []
+    for uid, d, mo, y, arch, fond, name in SK_ROW.findall(page):
+        day = f'{y}-{mo}-{d}'
+        if day < since:
+            continue
+        arch, name = text(arch), text(name)
+        items.append(dict(id=iid('metryki', uid, day), source='metryki', kind='scans', date=day,
+                          place=sk_place(name), region=None,
+                          country='UA' if re.search(r'Lw[óo]w|Ukrain|CDIA', arch) else 'PL',
+                          what=name, types=[], year_from=None, year_to=None,
+                          ref=f'{arch}; zesp. {fond}'.strip('; '),
+                          url=f'https://metryki.genealodzy.pl/opnw-id{uid}',
+                          announce_url=PAGES['metryki']))
     return items
 
 
@@ -322,7 +355,8 @@ def main(argv=None):
 
     items, failed = [], []
     for src, parse in [('geneteka', lambda p: parse_geneteka(p, since)),
-                       ('genealogie-kresowe', lambda p: parse_gk(p, a.today))]:
+                       ('genealogie-kresowe', lambda p: parse_gk(p, a.today)),
+                       ('metryki', lambda p: parse_metryki(p, since))]:
         try:
             got = parse(get(src, a.from_dir))
             if not got:
