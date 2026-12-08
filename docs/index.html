@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#e9e6e0,#171513);--panel:light-dark(#fff,#211e1b);--ink:light-dark(#141210,#ece8e2);--mute:light-dark(#5f5a53,#a39d94);--rule:light-dark(#d3cec6,#36322d);--red:light-dark(#b8261b,#ff6b5e);--redbg:light-dark(#fbe9e6,#3a1d19);
---s-geneteka:light-dark(#2c5d8f,#7fb0e6);--s-genealogie-kresowe:light-dark(#8a6a12,#e0bf5c);--s-familysearch:light-dark(#2f7a4b,#7fd0a0);--s-szukajwarchiwach:light-dark(#9a4a1f,#eb9a6c);--s-genbaza:light-dark(#4a6a6a,#9cc4c4);--s-wikisource:light-dark(#7a3f62,#e29ac4);--s-metryki:light-dark(#5a5a8a,#a9a9e0);--s-lvia:light-dark(#2e6f73,#86cdd2);--s-projektmazury:light-dark(#3d6b2a,#9fd08a);--s-anteacta:light-dark(#8a3a3a,#e39a9a);--s-other:light-dark(#6b6b6b,#b5b5b5)}
+--s-geneteka:light-dark(#2c5d8f,#7fb0e6);--s-genealogie-kresowe:light-dark(#8a6a12,#e0bf5c);--s-familysearch:light-dark(#2f7a4b,#7fd0a0);--s-szukajwarchiwach:light-dark(#9a4a1f,#eb9a6c);--s-genbaza:light-dark(#4a6a6a,#9cc4c4);--s-wikisource:light-dark(#7a3f62,#e29ac4);--s-metryki:light-dark(#5a5a8a,#a9a9e0);--s-lvia:light-dark(#2e6f73,#86cdd2);--s-projektmazury:light-dark(#3d6b2a,#9fd08a);--s-anteacta:light-dark(#8a3a3a,#e39a9a);--s-archion:light-dark(#5a4a8a,#b3a3e6);--s-other:light-dark(#6b6b6b,#b5b5b5)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -145,14 +145,15 @@ pre{background:var(--panel);border:1px solid var(--rule);border-radius:8px;paddi
 
 <script>
 {
-const SRC={geneteka:'Geneteka','genealogie-kresowe':'Staropolskie Księgi Sądowe',szukajwarchiwach:'Szukaj w Archiwach',familysearch:'FamilySearch',genbaza:'GenBaza',projektmazury:'Projekt Mazury',metryki:'Metryki / Skanoteka',lvia:'LVIA / EAIS',anteacta:'Anteacta',wikisource:'Wikiźródła (uk)',other:'Inne'};
+const SRC={geneteka:'Geneteka','genealogie-kresowe':'Staropolskie Księgi Sądowe',szukajwarchiwach:'Szukaj w Archiwach',familysearch:'FamilySearch',genbaza:'GenBaza',projektmazury:'Projekt Mazury',metryki:'Metryki / Skanoteka',lvia:'LVIA / EAIS',anteacta:'Anteacta',archion:'Archion',wikisource:'Wikiźródła (uk)',other:'Inne'};
 const CTY={PL:'Polska',LT:'Litwa',BY:'Białoruś',UA:'Ukraina',XX:'Inne'};
 const SOURCES=[
  ['Geneteka','Nowe indeksy ksiąg metrykalnych i aktów stanu cywilnego','Bezpośrednio: datowana lista news.php, ok. 20 dziennie','ok','Bezpośrednio','Fakty i linki'],
  ['Staropolskie Księgi Sądowe (genealogie-kresowe.pl)','Nowe transkrypcje ksiąg sądowych z CDIAK w Kijowie','Bezpośrednio: blok „Nowe księgi” i tygodniowe liczby na /ksiegi/','ok','Bezpośrednio','Fakty i linki'],
- ['Szukaj w Archiwach','Nowe skany z archiwów państwowych','Miesięczny arkusz NAC z nowo zeskanowanymi jednostkami oraz ogłoszenia archiwów z przeglądu','ok','Bezpośrednio + przegląd','Skany do ponownego użycia; tu tylko link'],
+ ['Szukaj w Archiwach','Nowe skany z archiwów państwowych','Zakładka „Aktualizacje” na stronie głównej (najnowsze jednostki, co noc, link do jednostki) oraz miesięczny arkusz NAC z nowo zeskanowanymi jednostkami oraz ogłoszenia archiwów z przeglądu','ok','Bezpośrednio + przegląd','Skany do ponownego użycia; tu tylko link'],
  ['Archiwa państwowe (AGAD, AAN, NAC i ponad 30 archiwów w Polsce)','Ogłoszenia o nowo udostępnionych skanach zespołów','Codzienny przegląd ogłoszeń archiwów; link do zespołu albo do strony archiwum w Szukaj w Archiwach','mid','Przegląd','Tylko link'],
  ['LVIA (EAIS)','Nowe skany ksiąg metrykalnych z Litwy','Codzienny przegląd ogłoszeń LVIA; link do księgi w EAIS','mid','Przegląd','Tylko link'],
+ ['Archion','Nowe księgi kościelne z dawnych prowincji wschodnich Prus, Polski i krajów bałtyckich','Lista „Neue Digitalisate” (ostatnie 4 tygodnie), co noc; tylko te regiony; link do strony parafii','ok','Bezpośrednio','Tylko link (dostęp płatny)'],
  ['Skanoteka / Metryki','Nowe i uzupełnione zespoły skanów PTG','Lista „Ostatnio zaktualizowane” (metryki.genealodzy.pl/opzo), co noc; link do nowości w zespole','ok','Bezpośrednio','Tylko link'],
  ['Anteacta','Nowe skany i indeksy','Codzienny przegląd ogłoszeń','mid','Przegląd','Tylko link'],
  ['Grupy genealogiczne','Publiczne ogłoszenia o nowych materiałach','Codzienny przegląd publicznych ogłoszeń; każda pozycja prowadzi do materiału u źródła, nie do wpisu','mid','Przegląd','Według zasad źródła'],
