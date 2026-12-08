@@ -45,6 +45,7 @@ SRC = [  # first token of the "where" column -> source key, default link
     ('anteacta', 'anteacta', 'https://anteacta.pl/'),
     ('agad', 'szukajwarchiwach', 'https://www.szukajwarchiwach.gov.pl/'),
     ('nac', 'szukajwarchiwach', 'https://www.szukajwarchiwach.gov.pl/'),
+    ('yandex', 'yandex', 'https://yandex.ru/archive/'),  # Yandex "Poisk po arkhivam" (Russia)
 ]
 SKIP = re.compile(r'zrodlacyfrowe|źródła ?cyfrowe', re.I)  # listed on that site itself, never here
 POST_HOST = re.compile(r'https?://([\w-]+\.)?(facebook|fb|instagram|x|twitter|t)\.(com|me|co)/')  # social posts: never kept
@@ -159,7 +160,7 @@ def parse(text, msg_date=None):
         gm = re.match(r'^(.*?)\s*\((\w\w)\)$', place)
         if src == 'geneteka' and gm and gm[2] in REGION:
             place, region, country = gm[1], REGION[gm[2]], REG_COUNTRY.get(gm[2], 'PL')
-        country = country or country_of(place, what, where)
+        country = country or ('RU' if src == 'yandex' else country_of(place, what, where))
         kind = KIND.get(head['kind'].split(',')[0].strip(), 'scans')
         if src == 'geneteka':
             kind = 'index'
