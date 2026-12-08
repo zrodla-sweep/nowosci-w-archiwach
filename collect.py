@@ -151,9 +151,9 @@ def parse_metryki(page, since):
 # ---- NAC monthly list of newly scanned units on szukajwarchiwach -------------------------
 NAC_HEAD = {  # header keyword (folded) -> field
     'sygnatura': 'sig', 'tytul': 'title', 'nazwa jednostki': 'title', 'zespol': 'fond',
-    'nazwa zespolu': 'fond', 'archiwum': 'archive', 'instytucja': 'archive', 'daty': 'dates',
+    'nazwa zespolu': 'fond', 'archiwum': 'archive', 'nazwa archiwum': 'archive', 'instytucja': 'archive', 'daty': 'dates',
     'data publikacji': 'pub', 'data udostepnienia': 'pub', 'opublikowano': 'pub',
-    'liczba skanow': 'scans', 'skany': 'scans', 'link': 'url', 'adres': 'url', 'url': 'url'}
+    'liczba skanow': 'scans', 'ilosc skanow': 'scans', 'skany': 'scans', 'link': 'url', 'adres': 'url', 'url': 'url'}
 
 
 def _fold(s):
@@ -199,7 +199,8 @@ def nac_xlsx(path, month, max_per_fond_titles=3):
         parts = sig.split('/')
         fond_key = '/'.join(parts[:2]) if len(parts) >= 2 else sig  # archive no / fond no
         g = groups.setdefault(fond_key, dict(n=0, scans=0, titles=[], years=[], pub=None,
-                                             fond=get(r, 'fond'), archive=get(r, 'archive'), url=None))
+                                             fond=get(r, 'fond'), url=None,
+                                             archive=re.sub(r'^\d+\s+', '', str(get(r, 'archive') or '').strip())))
         g['n'] += 1
         try:
             g['scans'] += int(get(r, 'scans') or 0)

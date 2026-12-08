@@ -153,9 +153,10 @@ def szwa_link(ref, what=''):
     for k, v in SZWA_ZESPOL.items():
         if k in (ref or '') + ' ' + (what or ''):
             return 'https://www.szukajwarchiwach.gov.pl/zespol/-/zespol/%d' % v
-    m = re.search(r'Archiwum (Państwowe|Narodowe) we? [^;()]+', ref or '')
+    m = re.search(r'Archiwum (Państwowe|Narodowe) we? [^;()]+|Archiwum Główne Akt Dawnych|Archiwum Akt Nowych'
+                  r'|Narodowe Archiwum Cyfrowe', ref or '')
     if m:  # full name, e.g. from the NAC list: slug of the name
-        return SZWA + re.sub(r'\s+', '-', m[0].strip().lower().translate(FOLD))
+        return SZWA + re.sub(r'\s+', '-', m[0].replace('.', ' ').strip().lower().translate(FOLD))
     a = _archive(ref) or ''
     for k in (a, a.split(' ')[0]):
         if k in AP_CITY:
