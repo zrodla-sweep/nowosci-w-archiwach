@@ -153,7 +153,7 @@ const SOURCES=[
  ['Szukaj w Archiwach','Nowe skany z archiwów państwowych','Miesięczny arkusz NAC z nowo zeskanowanymi jednostkami oraz ogłoszenia archiwów z przeglądu','ok','Bezpośrednio + przegląd','Skany do ponownego użycia; tu tylko link'],
  ['Archiwa państwowe (AGAD, AAN, NAC i ponad 30 archiwów w Polsce)','Ogłoszenia o nowo udostępnionych skanach zespołów','Codzienny przegląd ogłoszeń archiwów; link do zespołu albo do strony archiwum w Szukaj w Archiwach','mid','Przegląd','Tylko link'],
  ['LVIA (EAIS)','Nowe skany ksiąg metrykalnych z Litwy','Codzienny przegląd ogłoszeń LVIA; link do księgi w EAIS','mid','Przegląd','Tylko link'],
- ['Skanoteka / Metryki','Nowe skany ksiąg PTG','Codzienny przegląd ogłoszeń','mid','Przegląd','Tylko link'],
+ ['Skanoteka / Metryki','Nowe i uzupełnione zespoły skanów PTG','Lista „Ostatnio zaktualizowane” (metryki.genealodzy.pl/opzo), co noc; link do nowości w zespole','ok','Bezpośrednio','Tylko link'],
  ['Anteacta','Nowe skany i indeksy','Codzienny przegląd ogłoszeń','mid','Przegląd','Tylko link'],
  ['Grupy genealogiczne','Publiczne ogłoszenia o nowych materiałach','Codzienny przegląd publicznych ogłoszeń; każda pozycja prowadzi do materiału u źródła, nie do wpisu','mid','Przegląd','Według zasad źródła'],
  ['Wikiźródła (uk), strony archiwów','Nowe strony zespołów, opisów i spraw archiwów ukraińskich','API MediaWiki, nowe strony w przestrzeni Архів:','ok','Bezpośrednio','Wolna licencja'],
@@ -191,7 +191,7 @@ function pass(i){
   if(st.y0||st.y1){if(i.year_from==null)return false;if(st.y0&&i.year_to<st.y0)return false;if(st.y1&&i.year_from>st.y1)return false}
   if(st.q){const t=fold([i.place,i.region,i.what,i.ref,SRC[i.source],i.place_orig,i.what_orig].join(' '));if(!fold(st.q).split(/\s+/).every(w=>t.includes(w)))return false}
   return true}
-function chips(el,map,set){el.innerHTML=Object.entries(map).map(([k,v])=>`<button class="chip" type="button" data-k="${esc(k)}" aria-pressed="${set.has(k)}">${esc(v)}</button>`).join('');
+function chips(el,map,set,field){const cnt={};for(const i of items)cnt[i[field]]=(cnt[i[field]]||0)+1;el.innerHTML=Object.entries(map).filter(([k])=>cnt[k]).map(([k,v])=>`<button class="chip" type="button" data-k="${esc(k)}" aria-pressed="${set.has(k)}">${esc(v)} <b>${cnt[k]}</b></button>`).join('');
   el.onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.k;set.has(k)?set.delete(k):set.add(k);b.setAttribute('aria-pressed',set.has(k));shown=60;render()}}
 function renderWatch(){
   const n=w=>items.filter(i=>i.kind!=='notice'&&fold(i.place+' '+i.what+' '+(i.ref||'')).includes(stem(w))).length;
@@ -237,7 +237,7 @@ function boot(data){
   items=data.items;
   const days=new Set(items.map(i=>i.date)).size;
   $('figs').innerHTML=[[items.filter(i=>i.kind!=='notice').length,'nowych pozycji'],[days,'dni'],[new Set(items.map(i=>i.source)).size,'źródeł']].map(([b,s])=>`<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
-  chips($('fsrc'),SRC,st.src);chips($('fcty'),CTY,st.cty);
+  chips($('fsrc'),SRC,st.src,'source');chips($('fcty'),CTY,st.cty,'country');
   $('srcrows').innerHTML=SOURCES.map(r=>`<tr><td data-l="Źródło"><b>${esc(r[0])}</b></td><td data-l="Co dodaje">${esc(r[1])}</td><td data-l="Jak">${esc(r[2])}</td><td data-l="Stan"><span class="tag ${r[3]}">${esc(r[4])}</span></td><td data-l="Wykorzystanie">${esc(r[5])}</td></tr>`).join('');
   $('tools').textContent=TOOLS;$('sample').textContent=JSON.stringify(items.find(i=>i.source==='genealogie-kresowe')||items[0],null,2);
   $('foot').textContent=`Aktualizacja: ${new Date(data.generated.replace('Z',':00Z')).toLocaleString('pl-PL',{dateStyle:'long',timeStyle:'short'})}, ze źródeł wymienionych w zakładce Źródła. Tylko fakty i linki; żadne skany nie są kopiowane. Każde źródło zachowuje własne warunki.`;
@@ -245,7 +245,7 @@ function boot(data){
 $('q').oninput=e=>{st.q=e.target.value.trim();shown=60;render()};
 $('y0').oninput=e=>{st.y0=+e.target.value||null;render()};$('y1').oninput=e=>{st.y1=+e.target.value||null;render()};
 $('onlyw').onchange=e=>{st.onlyw=e.target.checked;render()};
-$('reset').onclick=()=>{st.q='';st.src.clear();st.cty.clear();st.y0=st.y1=null;day=null;st.onlyw=false;for(const id of ['q','y0','y1'])$(id).value='';$('onlyw').checked=false;chips($('fsrc'),SRC,st.src);chips($('fcty'),CTY,st.cty);render()};
+$('reset').onclick=()=>{st.q='';st.src.clear();st.cty.clear();st.y0=st.y1=null;day=null;st.onlyw=false;for(const id of ['q','y0','y1'])$(id).value='';$('onlyw').checked=false;chips($('fsrc'),SRC,st.src,'source');chips($('fcty'),CTY,st.cty,'country');render()};
 $('more').onclick=()=>{shown+=60;render()};
 $('wform').onsubmit=e=>{e.preventDefault();const v=$('wadd').value.trim();if(v&&!watch.includes(v))watch.push(v);$('wadd').value='';render()};
 $('watch').onclick=e=>{const b=e.target.closest('button');if(!b)return;watch.splice(+b.dataset.ix,1);render()};
