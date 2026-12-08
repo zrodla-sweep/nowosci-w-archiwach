@@ -10,7 +10,7 @@ stronę internetową albo pytać o niego asystenta AI przez dołączony konektor
 | Źródło | Co dodaje | Skąd odczytywane |
 | --- | --- | --- |
 | Geneteka | Nowe indeksy ksiąg | `geneteka.genealodzy.pl/news.php` |
-| Staropolskie Księgi Sądowe | Nowe transkrypcje ksiąg sądowych (CDIAK, Kijów) | `genealogie-kresowe.pl/ksiegi/` |
+| genealogie-kresowe.pl (Staropolskie Księgi Sądowe) | Nowe transkrypcje ksiąg sądowych hostowane przez genealogie-kresowe.pl: prywatny projekt na koszt autora, na podstawie skanów z CDIAK (Kijów); nie są to publikacje archiwum. Zachęcamy do wsparcia projektu: https://genealogie-kresowe.pl/wiesci/staropolskie-ksiegi-sadowe-transkrypcje/ | `genealogie-kresowe.pl/ksiegi/` |
 | Skanoteka (Metryki PTG) | Nowe i uzupełnione zespoły skanów | `metryki.genealodzy.pl/opzo` |
 | Archion | Nowe księgi kościelne (tylko dawne prowincje wschodnie, Polska, kraje bałtyckie) | `archion.de/.../neue-digitalisate` |
 | Szukaj w Archiwach (zakładka Aktualizacje) | Najnowsze jednostki ze skanami, z linkiem do jednostki | strona główna, zakładka „Aktualizacje” |
@@ -39,10 +39,11 @@ w sekretach repozytorium (`DIGEST_IMAP_HOST`, `DIGEST_IMAP_USER`, `DIGEST_IMAP_P
 ## Jak to działa
 
 - `collect.py` pobiera strony i przegląd, zamienia każde ogłoszenie w jedną pozycję, łączy je z
-  poprzednim `docs/items.json` (zachowując datę pierwszego pojawienia się) i trzyma 30 dni.
+  poprzednim `docs/items.json` (zachowując datę pierwszego pojawienia się) i niczego nie usuwa: strona pokazuje domyślnie 30 dni, a „90 dni” i „Całość” sięgają dalej.
 - `links.py` zamienia linki do strony głównej na linki wprost do materiału; numery parafii
   Geneteki bierze raz dziennie z `rejestry.php` i trzyma w `raw/geneteka_rid.json`.
 - `.github/workflows/refresh.yml` uruchamia go co noc i zapisuje wynik. Bez kluczy w kodzie.
+  Uruchomiony ręcznie (Run workflow) przyjmuje `days` (do ~150) i `nac_months`, żeby jednorazowo sięgnąć dalej wstecz.
 - `docs/index.html` to strona (GitHub Pages serwuje katalog `docs/`): pasek dzień po dniu, lista
   obserwowanych miejscowości zapisywana tylko w przeglądarce czytelnika oraz filtry według
   źródła, kraju i lat, których dotyczą akta.
@@ -68,10 +69,14 @@ Zob. [INTEGRACJA.md](INTEGRACJA.md).
  "what": "Księga grodzka kamieniecka 1658–1660 …", "types": ["court"],
  "year_from": 1658, "year_to": 1660, "ref": "CDIAK f. 38, op. 1, spr. 28",
  "url": "https://genealogie-kresowe.pl/ksiegi/38-1-28/index.html",
- "announce_url": "https://genealogie-kresowe.pl/ksiegi/"}
+ "announce_url": "https://genealogie-kresowe.pl/ksiegi/",
+ "hosted_by": "genealogie-kresowe.pl: prywatny projekt transkrypcji … nie jest to publikacja archiwum …",
+ "support_url": "https://genealogie-kresowe.pl/wiesci/staropolskie-ksiegi-sadowe-transkrypcje/"}
 ```
 
-`kind` to index (indeks), scans (skany) albo transcription (transkrypcja).
+`kind` to index (indeks), scans (skany) albo transcription (transkrypcja). Pozycje z genealogie-kresowe.pl
+mają `hosted_by` i `support_url`: to prywatne transkrypcje hostowane przez ten serwis, a `ref` (CDIAK)
+jest tylko sygnaturą archiwalną.
 
 ## Konektor
 

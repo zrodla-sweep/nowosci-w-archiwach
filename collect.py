@@ -95,6 +95,11 @@ def parse_geneteka(page, since):
     return items
 
 
+GK_HOSTED_BY = ('genealogie-kresowe.pl: prywatny projekt transkrypcji „Staropolskie Księgi Sądowe” na koszt autora, '
+                'na podstawie skanów z CDIAK; nie jest to publikacja archiwum (ref = tylko sygnatura archiwalna)')
+GK_SUPPORT = 'https://genealogie-kresowe.pl/wiesci/staropolskie-ksiegi-sadowe-transkrypcje/'
+
+
 def parse_gk(page, today):
     m = re.search(r'Nowe księgi:(.*?)</p>', page, re.S)
     items = []
@@ -388,17 +393,19 @@ def http_get(url, timeout=60):
         return r.status, r.read()
 
 
-def nac_months(today):
-    """The last two data months: a list appears early in the month after its data month."""
-    first = today.replace(day=1)
-    prev = first - dt.timedelta(days=1)
-    prev2 = prev.replace(day=1) - dt.timedelta(days=1)
-    return [prev.strftime('%Y-%m'), prev2.strftime('%Y-%m')]
+def nac_months(today, n=2):
+    """The last n data months: a list appears early in the month after its data month."""
+    out, d = [], today.replace(day=1)
+    for _ in range(max(1, n)):
+        d = d - dt.timedelta(days=1)
+        out.append(d.strftime('%Y-%m'))
+        d = d.replace(day=1)
+    return out
 
 
-def fetch_nac(data_dir, today):
+def fetch_nac(data_dir, today, n=2):
     got = []
-    for month in nac_months(today):
+    for month in nac_months(today, n):
         y, m = map(int, month.split('-'))
         up = dt.date(y + (m == 12), m % 12 + 1, 1)  # usually uploaded in the following month
         for folder in (up, dt.date(y, m, 1)):
@@ -415,6 +422,7 @@ def fetch_nac(data_dir, today):
 
 
 def fetch_wikisource(data_dir, days=31):
+    days = min(days, 90)  # the wiki keeps 90 days of recent changes
     q = lambda **p: json.loads(http_get(WS_API + '?' + urllib.parse.urlencode({'format': 'json', **p}))[1])
     ns = q(action='query', meta='siteinfo', siprop='namespaces')['query']['namespaces']
     ns_id = next((k for k, v in ns.items() if v.get('*') == 'Архів' or v.get('canonical') == 'Архів'), None)
@@ -423,9 +431,15 @@ def fetch_wikisource(data_dir, days=31):
                   rclimit='500', rcprop='title|timestamp|comment|sizes')  # newest first
     if ns_id is not None:
         params['rcnamespace'] = ns_id
-    d = q(**params)
-    json.dump(d, open(f'{data_dir}/wikisource_new.json', 'w'), ensure_ascii=False)
-    return len(d.get('query', {}).get('recentchanges', []))
+    rc, cont = [], {}
+    for _ in range(20):  # 500 a page; follow continuation for longer windows
+        d = q(**params, **cont)
+        rc += d.get('query', {}).get('recentchanges', [])
+        cont = d.get('continue') or {}
+        if 'rccontinue' not in cont:
+            break
+    json.dump({'query': {'recentchanges': rc}}, open(f'{data_dir}/wikisource_new.json', 'w'), ensure_ascii=False)
+    return len(rc)
 
 
 
@@ -444,6 +458,7 @@ def main(argv=None):
     ap.add_argument('--from-dir')
     ap.add_argument('--extra')
     ap.add_argument('--days', type=int, default=30)
+    ap.add_argument('--nac-months', type=int, default=2)
     ap.add_argument('--today', default=dt.date.today().isoformat())
     a = ap.parse_args(argv)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I drops the script folder
@@ -466,7 +481,7 @@ def main(argv=None):
     raw = a.from_dir or os.path.join(os.path.dirname(a.out) or '.', '..', 'raw')
     os.makedirs(raw, exist_ok=True)
     if not a.from_dir:
-        for name, fn in [('nac', lambda: fetch_nac(raw, dt.date.fromisoformat(a.today))),
+        for name, fn in [('nac', lambda: fetch_nac(raw, dt.date.fromisoformat(a.today), a.nac_months)),
                          ('wikisource', lambda: fetch_wikisource(raw, a.days))]:
             try:
                 fn()
@@ -477,6 +492,8 @@ def main(argv=None):
         if m:
             try:
                 items += nac_xlsx(os.path.join(raw, f), m[1])
+                if not a.from_dir:
+                    os.remove(os.path.join(raw, f))  # items are kept in items.json; the list is not needed again
             except Exception as e:
                 failed.append('nac'); print(f'nac {f}: {e}', file=sys.stderr)
     try:  # Szukaj w Archiwach, newest units (first-seen days kept in raw/szwa_seen.json)
@@ -526,12 +543,17 @@ def main(argv=None):
                 i['url'] = old[i['id']]['url']  # keep a direct link found earlier
         new_ids = {i['id'] for i in items}
         items += [i for i in old.values() if i['id'] not in new_ids]
-    items = list({i['id']: i for i in items if i['date'] >= since}.values())
+    items = list({i['id']: i for i in items}.values())  # nothing is dropped: older items stay for 'Całość'
     print('direct links added:', links.improve(items, gmap))
     import polish  # Polish readings of Cyrillic titles, originals kept in *_orig
     print('Polish readings added:', polish.apply(items))
     for i in items:
         i.pop('via', None)  # who announced an item is not published
+        if i['source'] == 'genealogie-kresowe':  # private transcription project, not an archive publication
+            if i.get('ref'):
+                i['ref'] = 'CDIAK ' + re.sub(r'^CDIAK[;,]?\s*', '', i['ref'])
+            i['hosted_by'] = GK_HOSTED_BY
+            i['support_url'] = GK_SUPPORT
     items.sort(key=lambda i: (i['date'], i['source'], i['place']), reverse=True)
     os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
     with open(a.out, 'w', encoding='utf-8') as f:
