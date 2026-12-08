@@ -1,0 +1,402 @@
+"""Collect newly published archive material from sources that publish dated lists.
+
+Sources: Geneteka (news.php), genealogie-kresowe.pl (new books), a daily digest email
+(digest_email.py: FamilySearch, GenBaza, state-archive and other announcements),
+NAC's monthly spreadsheet of newly scanned units on szukajwarchiwach, and new archive pages
+on uk.wikisource. Reads each source's own public page (one request per source per run), turns every
+announcement into one item, merges with the previous items.json and keeps a rolling window.
+
+  python collect.py                         # fetch live, update docs/items.json
+  python collect.py --from-dir saved/       # parse saved pages (geneteka.html, gk.html)
+  python collect.py --days 30 --extra extra.json
+
+extra.json (optional) is a list of hand-entered items in the same shape, for sources that
+publish no list of their own.
+"""
+import argparse, datetime as dt, hashlib, html, json, os, re, sys, urllib.parse, urllib.request
+from collections import Counter
+
+_REPO = (os.environ.get('GITHUB_SERVER_URL', 'https://github.com') + '/' + os.environ['GITHUB_REPOSITORY']) \
+    if os.environ.get('GITHUB_REPOSITORY') else 'local run'
+UA = f'NowosciWArchiwach/0.1 (daily digest of new archival material, one request per page per day; {_REPO})'
+PAGES = {
+    'geneteka': 'https://geneteka.genealodzy.pl/news.php',
+    'genealogie-kresowe': 'https://genealogie-kresowe.pl/ksiegi/',
+    'geneteka-rejestry': 'https://geneteka.genealodzy.pl/rejestry.php?lang=pol&w=05ld&rid=B',  # lists all regions  # parish ids for direct links
+}
+FILES = {'geneteka': 'geneteka.html', 'genealogie-kresowe': 'gk.html', 'geneteka-rejestry': 'rejestry.html'}
+
+REGION = {  # Geneteka region codes -> (label, country)
+    'DS': ('dolnośląskie', 'PL'), 'KP': ('kujawsko-pomorskie', 'PL'), 'LB': ('lubelskie', 'PL'),
+    'LS': ('lubuskie', 'PL'), 'LD': ('łódzkie', 'PL'), 'MP': ('małopolskie', 'PL'),
+    'MZ': ('mazowieckie', 'PL'), 'WA': ('Warszawa', 'PL'), 'OP': ('opolskie', 'PL'),
+    'PK': ('podkarpackie', 'PL'), 'PL': ('podlaskie', 'PL'), 'PM': ('pomorskie', 'PL'),
+    'SL': ('śląskie', 'PL'), 'SK': ('świętokrzyskie', 'PL'), 'WM': ('warmińsko-mazurskie', 'PL'),
+    'WP': ('wielkopolskie', 'PL'), 'ZP': ('zachodniopomorskie', 'PL'), 'UK': ('Ukraina', 'UA'),
+    'BR': ('Białoruś', 'BY'), 'LT': ('Litwa', 'LT'), 'PO': ('pozostałe', 'XX'),
+}
+GK_PLACE = {'kamieniecka': 'Kamieniec Podolski', 'kijowska': 'Kijów', 'krzemieniecka': 'Krzemieniec',
+            'włodzimierska': 'Włodzimierz', 'łucka': 'Łuck', 'winnicka': 'Winnica',
+            'latyczowska': 'Latyczów', 'owrucka': 'Owrucz', 'bracławska': 'Bracław'}
+TYPE_LETTERS = {'U': 'births', 'M': 'marriages', 'Z': 'deaths'}
+
+
+def iid(*parts):
+    return hashlib.sha1('|'.join(parts).encode()).hexdigest()[:12]
+
+
+def text(s):
+    return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', s)).split())
+
+
+def years_of(t):
+    """Years 1300-1999, short range ends expanded (1917-20 -> 1920) -> (min, max)."""
+    ys, century = [], None
+    for m in re.finditer(r'(?<!\d)(1[3-9]\d\d|\d\d)(?!\d)', t):
+        tok = m.group(1)
+        if len(tok) == 4:
+            ys.append(int(tok)); century = int(tok) // 100
+        elif century is not None and re.search(r'[-,–]\s*$', t[:m.start()]):
+            ys.append(century * 100 + int(tok))
+    return (min(ys), max(ys)) if ys else (None, None)
+
+
+def record_types(spec):
+    out = set()
+    for tok in re.findall(r'\b(Sk|[UMZ]+)\b', spec):
+        out.update(['index'] if tok == 'Sk' else [TYPE_LETTERS[c] for c in tok])
+    return sorted(out)
+
+
+def parse_geneteka(page, since):
+    items = []
+    for block in re.split(r'<hr>', page):
+        m = re.search(r'font-weight:bold;">(\d\d)-(\d\d)-(\d{4})</div>', block)
+        if not m:
+            continue
+        day = f'{m[3]}-{m[2]}-{m[1]}'
+        if day < since:
+            continue
+        for b, reg, rest in re.findall(r'<div style="margin-left:100px"><b>(.+?)</b>\s*\((\w\w)\)\s*--\s*(.+?)</div>', block):
+            place = text(b)
+            spec = re.split(r',\s*indeksował', text(rest))[0].strip()  # indexer credit dropped
+            y0, y1 = years_of(spec)
+            label, country = REGION.get(reg, (reg, 'XX'))
+            items.append(dict(id=iid('geneteka', day, place, spec), source='geneteka', kind='index',
+                              date=day, place=place, region=label, country=country, what=spec,
+                              types=record_types(spec), year_from=y0, year_to=y1, ref=None,
+                              url='https://geneteka.genealodzy.pl/index.php?op=se&lang=pol',  # links.py: parish
+                              announce_url=PAGES['geneteka']))
+    return items
+
+
+def parse_gk(page, today):
+    m = re.search(r'Nowe księgi:(.*?)</p>', page, re.S)
+    items = []
+    for url, title in re.findall(r'<a href="(https://genealogie-kresowe\.pl/ksiegi/[^"]+)">(.+?)</a>', m[1] if m else ''):
+        title = text(title)
+        code = url.rstrip('/').split('/')[-2]
+        f, o, s = (code.split('-') + ['', '', ''])[:3]
+        adj = re.sub(r'^Księga (grodzka|ziemska) ', '', title).split(' ')[0].lower()
+        y0, y1 = years_of(title.split('(')[0])
+        items.append(dict(id=iid('gk', code), source='genealogie-kresowe', kind='transcription',
+                          date=today, place=GK_PLACE.get(adj, adj.capitalize()), region='Ukraina',
+                          country='UA', what=title, types=['court'], year_from=y0, year_to=y1,
+                          ref=f'CDIAK f. {f}, op. {o}, spr. {s}', url=url, announce_url=PAGES['genealogie-kresowe']))
+    return items
+
+
+# ---- NAC monthly list of newly scanned units on szukajwarchiwach -------------------------
+NAC_HEAD = {  # header keyword (folded) -> field
+    'sygnatura': 'sig', 'tytul': 'title', 'nazwa jednostki': 'title', 'zespol': 'fond',
+    'nazwa zespolu': 'fond', 'archiwum': 'archive', 'instytucja': 'archive', 'daty': 'dates',
+    'data publikacji': 'pub', 'data udostepnienia': 'pub', 'opublikowano': 'pub',
+    'liczba skanow': 'scans', 'skany': 'scans', 'link': 'url', 'adres': 'url', 'url': 'url'}
+
+
+def _fold(s):
+    import unicodedata
+    s = unicodedata.normalize('NFD', str(s or '').lower()).replace('ł', 'l')
+    return ''.join(c for c in s if not unicodedata.combining(c)).strip()
+
+
+def pl(n, one, few, many):
+    """Polish plural: 1 skan, 2-4 skany (not 12-14), 5+ skanów."""
+    if n == 1:
+        return one
+    return few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
+
+
+def nac_xlsx(path, month, max_per_fond_titles=3):
+    """One item per archive fond in the month's list (a list has ~10,000 unit rows).
+    Columns are found by header words, so a renamed or reordered column still reads;
+    a list whose headers are not recognised raises, rather than producing wrong items.
+    month: 'YYYY-MM' of the data (the file name's month)."""
+    import openpyxl
+    ws = openpyxl.load_workbook(path, read_only=True, data_only=True).active
+    rows = ws.iter_rows(values_only=True)
+    cols = None
+    for r in rows:  # header may sit below a title row
+        found = {}
+        for ix, v in enumerate(r):
+            f = _fold(v)
+            for key, field in NAC_HEAD.items():
+                if f and (f == key or f.startswith(key)) and field not in found:
+                    found[field] = ix
+        if 'sig' in found:
+            cols = found
+            break
+    if not cols:
+        raise ValueError(f'{path}: no "sygnatura" header found; check the list layout')
+    get = lambda r, k: r[cols[k]] if k in cols and cols[k] < len(r) else None
+    groups = {}
+    for r in rows:
+        sig = str(get(r, 'sig') or '').strip()
+        if not sig:
+            continue
+        parts = sig.split('/')
+        fond_key = '/'.join(parts[:2]) if len(parts) >= 2 else sig  # archive no / fond no
+        g = groups.setdefault(fond_key, dict(n=0, scans=0, titles=[], years=[], pub=None,
+                                             fond=get(r, 'fond'), archive=get(r, 'archive'), url=None))
+        g['n'] += 1
+        try:
+            g['scans'] += int(get(r, 'scans') or 0)
+        except (TypeError, ValueError):
+            pass
+        t = str(get(r, 'title') or '').strip()
+        if t and t not in g['titles'] and len(g['titles']) < max_per_fond_titles:
+            g['titles'].append(t)
+        y0, y1 = years_of(str(get(r, 'dates') or '') + ' ' + t)
+        if y0:
+            g['years'] += [y0, y1]
+        pub = get(r, 'pub')
+        if pub is not None:
+            pub = pub.strftime('%Y-%m-%d') if hasattr(pub, 'strftime') else str(pub)[:10]
+            if re.match(r'\d{4}-\d\d-\d\d$', pub) and (g['pub'] is None or pub > g['pub']):
+                g['pub'] = pub
+        if not g['url'] and get(r, 'url'):
+            g['url'] = str(get(r, 'url'))
+    y, m = map(int, month.split('-'))
+    month_end = (dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)).isoformat()
+    items = []
+    for key, g in groups.items():
+        fond = str(g['fond'] or '').strip() or f'zespół {key}'
+        what = f"{g['n']} {pl(g['n'], 'jednostka', 'jednostki', 'jednostek')} ze skanami" + \
+               (f", {g['scans']} {pl(g['scans'], 'skan', 'skany', 'skanów')}" if g['scans'] else '') + \
+               (': ' + '; '.join(g['titles']) if g['titles'] else '')
+        items.append(dict(
+            id=iid('nac', month, key), source='szukajwarchiwach', kind='scans', 
+            date=g['pub'] or month_end, place=fond, region=str(g['archive'] or '').strip() or None,
+            country='PL', what=what, types=[],
+            year_from=min(g['years']) if g['years'] else None,
+            year_to=max(g['years']) if g['years'] else None,
+            ref=f'sygn. {key}' + (f' ({g["archive"]})' if g['archive'] else ''),
+            url=g['url'],  # without a unit link, links.py points to the archive's page
+            announce_url='https://www.szukajwarchiwach.gov.pl/aktualnosci'))
+    return items
+
+
+# ---- uk.wikisource: new archive pages (Архів:<archive>/<fond>/<opis>[/<sprava>]) --------
+UA_ARCH = {  # archive abbreviation -> (Latin abbreviation, place used for watch matching)
+    'ЦДІАК': ('CDIAK', 'Kijów'), 'ЦДІАЛ': ('CDIAL', 'Lwów'), 'ДАЛО': ('DALO', 'Lwów'),
+    'ДАКО': ('DAKO', 'Kijów'), 'ДАМК': ('DAK', 'Kijów'), 'ДАЖО': ('DAZhO', 'Żytomierz'),
+    'ДАІФО': ('DAIFO', 'Stanisławów'), 'ДАТО': ('DATO', 'Tarnopol'), 'ДАВіО': ('DAVinO', 'Winnica'),
+    'ДАХмО': ('DAKhmO', 'Chmielnicki'), 'ДАВО': ('DAVO', 'Łuck'), 'ДАРО': ('DARO', 'Równe'),
+    'ДАЧвО': ('DAChvO', 'Czerniowce'), 'ДАЗО': ('DAZO', 'Użhorod'), 'ДАОО': ('DAOO', 'Odessa'),
+    'ДАЧгО': ('DAChgO', 'Czernihów'), 'ДАЧкО': ('DAChkO', 'Czerkasy'), 'ДАПО': ('DAPO', 'Połtawa'),
+    'ДАХО': ('DAKhO', 'Charków'), 'ДАМО': ('DAMO', 'Mikołajów'), 'ДАСО': ('DASO', 'Sumy'),
+    'ДАДО': ('DADO', 'Dniepr'), 'ДАКрО': ('DAKrO', 'Kropywnycki'), 'ДАЗпО': ('DAZpO', 'Zaporoże'),
+    'ДАВоО': ('DAVolO', 'Łuck'), 'ДАДнО': ('DADnO', 'Dniepr'), 'ДАКіО': ('DAKO', 'Kropywnycki'),
+    'ДАЛуО': ('DALuO', 'Ługańsk'), 'ДАДоО': ('DADoO', 'Donieck'), 'ДАХсО': ('DAKhsO', 'Chersoń'),
+    'ДАТерО': ('DATO', 'Tarnopol'), 'ДАІФО': ('DAIFO', 'Stanisławów'),
+}
+
+
+def wikisource_new(api_json, since):
+    """api_json: the recentchanges answer (rctype=new, Архів: namespace). New pages come in
+    bursts of hundreds, so they are grouped: one item per day, archive and fonds."""
+    groups = {}
+    for rc in api_json.get('query', {}).get('recentchanges', []):
+        title = rc.get('title', '')
+        day = rc.get('timestamp', '')[:10]
+        if not title.startswith('Архів:') or day < since:
+            continue
+        parts = title[len('Архів:'):].split('/')
+        if parts[0] not in UA_ARCH:  # anyone can create wiki pages: only known archives
+            continue
+        g = groups.setdefault((day, parts[0], parts[1] if len(parts) > 1 else ''),
+                              dict(n=0, levels=Counter(), names=[]))
+        g['n'] += 1
+        g['levels'][{1: 'archiwum', 2: 'zespół', 3: 'opis'}.get(len(parts), 'sprawa')] += 1
+        m = re.search(r'назва\s*=\s*([^|}]+)', rc.get('comment') or '')
+        if m and m[1].strip(' ;.') and len(g['names']) < 2 and m[1].strip() not in g['names']:
+            g['names'].append(m[1].strip().rstrip('.…)')[:110])
+    items = []
+    for (day, arch, fond), g in groups.items():
+        lat, place = UA_ARCH.get(arch, (arch, arch))
+        lv = ', '.join(f'{n} {pl(n, *forms)}' for lv, forms in
+                       [('zespół', ('zespół', 'zespoły', 'zespołów')), ('opis', ('opis', 'opisy', 'opisów')),
+                        ('sprawa', ('sprawa', 'sprawy', 'spraw')), ('archiwum', ('strona', 'strony', 'stron'))]
+                       for n in [g['levels'][lv]] if n)
+        what = f'Nowe strony w Wikiźródłach: {lv}' + (': ' + '; '.join(g['names']) if g['names'] else '')
+        page = 'Архів:' + arch + (f'/{fond}' if fond else '')
+        items.append(dict(
+            id=iid('wikisource', day, arch, fond), source='wikisource', kind='scans',
+            date=day, place=place, region='Ukraina', country='UA', what=what, types=[],
+            year_from=None, year_to=None, ref=lat + (f' f. {fond}' if fond else ''),
+            url='https://uk.wikisource.org/wiki/' + urllib.parse.quote(page.replace(' ', '_')),
+            announce_url='https://uk.wikisource.org/wiki/Спеціальна:Нові_сторінки'))
+    return items
+
+
+# ---- fetching -----------------------------------------------------------------------------
+WS_API = 'https://uk.wikisource.org/w/api.php'
+
+
+def http_get(url, timeout=60):
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status, r.read()
+
+
+def nac_months(today):
+    """The last two data months: a list appears early in the month after its data month."""
+    first = today.replace(day=1)
+    prev = first - dt.timedelta(days=1)
+    prev2 = prev.replace(day=1) - dt.timedelta(days=1)
+    return [prev.strftime('%Y-%m'), prev2.strftime('%Y-%m')]
+
+
+def fetch_nac(data_dir, today):
+    got = []
+    for month in nac_months(today):
+        y, m = map(int, month.split('-'))
+        up = dt.date(y + (m == 12), m % 12 + 1, 1)  # usually uploaded in the following month
+        for folder in (up, dt.date(y, m, 1)):
+            url = f'https://nac.gov.pl/wp-content/uploads/{folder:%Y/%m}/swa_nowe_skany_{month}.xlsx'
+            try:
+                status, raw = http_get(url)
+            except Exception:
+                continue
+            if status == 200 and raw[:2] == b'PK':  # an xlsx is a zip; anything else is a redirect page
+                open(f'{data_dir}/swa_nowe_skany_{month}.xlsx', 'wb').write(raw)
+                got.append(url)
+                break
+    return got
+
+
+def fetch_wikisource(data_dir, days=31):
+    q = lambda **p: json.loads(http_get(WS_API + '?' + urllib.parse.urlencode({'format': 'json', **p}))[1])
+    ns = q(action='query', meta='siteinfo', siprop='namespaces')['query']['namespaces']
+    ns_id = next((k for k, v in ns.items() if v.get('*') == 'Архів' or v.get('canonical') == 'Архів'), None)
+    start = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    params = dict(action='query', list='recentchanges', rctype='new', rcdir='older', rcend=start,
+                  rclimit='500', rcprop='title|timestamp|comment|sizes')  # newest first
+    if ns_id is not None:
+        params['rcnamespace'] = ns_id
+    d = q(**params)
+    json.dump(d, open(f'{data_dir}/wikisource_new.json', 'w'), ensure_ascii=False)
+    return len(d.get('query', {}).get('recentchanges', []))
+
+
+
+def get(src, from_dir):
+    if from_dir:
+        p = os.path.join(from_dir, FILES[src])
+        return open(p, encoding='utf-8').read() if os.path.exists(p) else ''
+    req = urllib.request.Request(PAGES[src], headers={'User-Agent': UA})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode('utf-8', 'replace')
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out', default='docs/items.json')
+    ap.add_argument('--from-dir')
+    ap.add_argument('--extra')
+    ap.add_argument('--days', type=int, default=30)
+    ap.add_argument('--today', default=dt.date.today().isoformat())
+    a = ap.parse_args(argv)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I drops the script folder
+    since = (dt.date.fromisoformat(a.today) - dt.timedelta(days=a.days)).isoformat()
+
+    items, failed = [], []
+    for src, parse in [('geneteka', lambda p: parse_geneteka(p, since)),
+                       ('genealogie-kresowe', lambda p: parse_gk(p, a.today))]:
+        try:
+            got = parse(get(src, a.from_dir))
+            if not got:
+                failed.append(src)
+            items += got
+        except Exception as e:  # one source down must not stop the others
+            failed.append(src)
+            print(f'{src}: {e}', file=sys.stderr)
+    # monthly NAC list and new Wikisource archive pages
+    raw = a.from_dir or os.path.join(os.path.dirname(a.out) or '.', '..', 'raw')
+    os.makedirs(raw, exist_ok=True)
+    if not a.from_dir:
+        for name, fn in [('nac', lambda: fetch_nac(raw, dt.date.fromisoformat(a.today))),
+                         ('wikisource', lambda: fetch_wikisource(raw, a.days))]:
+            try:
+                fn()
+            except Exception as e:
+                failed.append(name); print(f'{name}: {e}', file=sys.stderr)
+    for f in sorted(os.listdir(raw)):
+        m = re.match(r'swa_nowe_skany_(\d{4}-\d\d)\.xlsx$', f)
+        if m:
+            try:
+                items += nac_xlsx(os.path.join(raw, f), m[1])
+            except Exception as e:
+                failed.append('nac'); print(f'nac {f}: {e}', file=sys.stderr)
+    wp = os.path.join(raw, 'wikisource_new.json')
+    if os.path.exists(wp):
+        items += wikisource_new(json.load(open(wp, encoding='utf-8')), since)
+    # daily digest email (only when the mailbox secrets are set)
+    if not a.from_dir:
+        try:
+            import digest_email
+            got = digest_email.fetch()
+            items += got
+            print('digest email items:', len(got), '(mailbox set)' if os.environ.get('DIGEST_IMAP_HOST') else '(no mailbox secrets)')
+        except Exception as e:  # never print mailbox details
+            failed.append('digest'); print('digest email: failed (' + type(e).__name__ + ')', file=sys.stderr)
+    # direct links: Geneteka parish ids (rejestry.php, cached in raw/), archive pages, catalog searches
+    import links
+    try:
+        page = get('geneteka-rejestry', a.from_dir)
+    except Exception as e:
+        page = None; print(f'geneteka-rejestry: {e}', file=sys.stderr)
+    gmap = links.load_gmap(raw, page)
+    print('geneteka parishes for direct links:', len(gmap or {}), '(page', len(page or ''), 'bytes)')
+    if a.extra and os.path.exists(a.extra):
+        for it in json.load(open(a.extra, encoding='utf-8')):
+            it.setdefault('id', iid(it['source'], it['date'], it['place'], it['what']))
+            if 'year_from' not in it:
+                it['year_from'], it['year_to'] = years_of(it['what'])
+            items.append(it)
+
+    if os.path.exists(a.out):  # keep earlier items and first-seen dates
+        old = {i['id']: i for i in json.load(open(a.out, encoding='utf-8'))['items']}
+        for i in items:
+            if i['id'] in old and old[i['id']]['date'] < i['date']:
+                i['date'] = old[i['id']]['date']
+            if i['id'] in old and i.get('url') in links.GENERIC and old[i['id']].get('url') not in links.GENERIC:
+                i['url'] = old[i['id']]['url']  # keep a direct link found earlier
+        new_ids = {i['id'] for i in items}
+        items += [i for i in old.values() if i['id'] not in new_ids]
+    items = list({i['id']: i for i in items if i['date'] >= since}.values())
+    print('direct links added:', links.improve(items, gmap))
+    import polish  # Polish readings of Cyrillic titles, originals kept in *_orig
+    print('Polish readings added:', polish.apply(items))
+    for i in items:
+        i.pop('via', None)  # who announced an item is not published
+    items.sort(key=lambda i: (i['date'], i['source'], i['place']), reverse=True)
+    os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
+    with open(a.out, 'w', encoding='utf-8') as f:
+        json.dump(dict(generated=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), items=items),
+                  f, ensure_ascii=False, separators=(',', ':'))
+    print(len(items), dict(Counter(i['source'] for i in items)), 'no new items from:', failed or 'none')
+
+
+if __name__ == '__main__':
+    main()
