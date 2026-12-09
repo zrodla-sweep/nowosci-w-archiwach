@@ -3,7 +3,8 @@
 name: refresh
 on:
   schedule:
-    - cron: '31 11 * * *'  # daily, 11:31 UTC
+    - cron: '0 5 * * *'   # 7:00 Warsaw in summer
+    - cron: '0 6 * * *'   # 7:00 Warsaw in winter
   workflow_dispatch:
     inputs:  # for a one-time look further back; the daily run uses the defaults
       days: { description: 'Days back (max ~150)', default: '30' }
@@ -12,7 +13,21 @@ permissions:
   contents: write
 concurrency: refresh
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.t.outputs.go }}
+    steps:
+      - id: t
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$(TZ=Europe/Warsaw date +%H)" = "07" ]; then
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=no" >> "$GITHUB_OUTPUT"
+          fi
   refresh:
+    needs: gate
+    if: needs.gate.outputs.go == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
