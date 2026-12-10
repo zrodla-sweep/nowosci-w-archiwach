@@ -453,6 +453,30 @@ def get(src, from_dir):
         return r.read().decode('utf-8', 'replace')
 
 
+def skanoteka_links(items, raw):
+    """Skanoteka items from the digest carry no link: match them to the fond ids read from the
+    'Ostatnio zaktualizowane' list (kept in raw/skanoteka_ids.json), else link that list, not the home page."""
+    path = os.path.join(raw, 'skanoteka_ids.json')
+    ids = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    for i in items:
+        m = re.search(r'/opnw-id(\d+)$', i.get('url') or '')
+        if i['source'] == 'metryki' and m:
+            for k in {i['place'], i['what']}:
+                ids[k.lower()] = [m[1], (i.get('ref') or '').split(';')[0].strip()]
+    json.dump(ids, open(path, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+    n = 0
+    for i in items:
+        if i['source'] != 'metryki' or (i.get('url') or '').rstrip('/') not in ('https://metryki.genealodzy.pl', PAGES['metryki']):
+            continue
+        name = re.sub(r'^Zespół osobowy,\s*', '', i['what'])
+        hit = ids.get(i['what'].lower()) or ids.get(name.lower()) or ids.get(i['place'].lower())
+        arch = (i.get('ref') or '').split(';')[0].strip()
+        uid = hit[0] if hit and (not arch.startswith('AP ') or not hit[1] or arch.startswith(hit[1])) else None
+        i['url'] = f'https://metryki.genealodzy.pl/opnw-id{uid}' if uid else PAGES['metryki']
+        n += bool(uid)
+    return n
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default='docs/items.json')
@@ -545,6 +569,7 @@ def main(argv=None):
         new_ids = {i['id'] for i in items}
         items += [i for i in old.values() if i['id'] not in new_ids]
     items = list({i['id']: i for i in items}.values())  # nothing is dropped: older items stay for 'Całość'
+    print('skanoteka direct links:', skanoteka_links(items, raw))
     print('direct links added:', links.improve(items, gmap))
     import polish  # Polish readings of Cyrillic titles, originals kept in *_orig
     print('Polish readings added:', polish.apply(items))
