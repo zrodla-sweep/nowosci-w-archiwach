@@ -5,6 +5,7 @@ on:
   schedule:
     - cron: '0 5 * * *'   # 7:00 Warsaw in summer
     - cron: '0 6 * * *'   # 7:00 Warsaw in winter
+    - cron: '45 20 * * *' # evening run, after the 21:15 CET email (21:45 Warsaw winter, 22:45 summer)
   workflow_dispatch:
     inputs:  # for a one-time look further back; the daily run uses the defaults
       days: { description: 'Days back (max ~150)', default: '30' }
@@ -20,7 +21,7 @@ jobs:
     steps:
       - id: t
         run: |
-          if [ "${{ github.event_name }}" != "schedule" ] || [ "$(TZ=Europe/Warsaw date +%H)" = "07" ]; then
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "${{ github.event.schedule }}" = "45 20 * * *" ] || [ "$(TZ=Europe/Warsaw date +%H)" = "07" ]; then
             echo "go=yes" >> "$GITHUB_OUTPUT"
           else
             echo "go=no" >> "$GITHUB_OUTPUT"
