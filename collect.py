@@ -143,7 +143,7 @@ def parse_metryki(page, since):
                           country='UA' if re.search(r'Lw[óo]w|Ukrain|CDIA', arch) else 'PL',
                           what=name, types=[], year_from=None, year_to=None,
                           ref=f'{arch}; zesp. {fond}'.strip('; '),
-                          url=f'https://metryki.genealodzy.pl/opnw-id{uid}',
+                          url=f'https://metryki.genealodzy.pl/id{uid}',
                           announce_url=PAGES['metryki']))
     return items
 
@@ -459,7 +459,7 @@ def skanoteka_links(items, raw):
     path = os.path.join(raw, 'skanoteka_ids.json')
     ids = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
     for i in items:
-        m = re.search(r'/opnw-id(\d+)$', i.get('url') or '')
+        m = re.search(r'genealodzy\.pl/(?:opnw-)?id(\d+)$', i.get('url') or '')
         if i['source'] == 'metryki' and m:
             for k in {i['place'], i['what']}:
                 ids[k.lower()] = [m[1], (i.get('ref') or '').split(';')[0].strip()]
@@ -472,7 +472,7 @@ def skanoteka_links(items, raw):
         hit = ids.get(i['what'].lower()) or ids.get(name.lower()) or ids.get(i['place'].lower())
         arch = (i.get('ref') or '').split(';')[0].strip()
         uid = hit[0] if hit and (not arch.startswith('AP ') or not hit[1] or arch.startswith(hit[1])) else None
-        i['url'] = f'https://metryki.genealodzy.pl/opnw-id{uid}' if uid else PAGES['metryki']
+        i['url'] = f'https://metryki.genealodzy.pl/id{uid}' if uid else PAGES['metryki']
         n += bool(uid)
     return n
 
