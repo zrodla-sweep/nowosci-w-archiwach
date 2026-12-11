@@ -1,0 +1,21 @@
+{
+  "_note": "Withdrawn items (not in the source announcement) and corrected titles, by item id.",
+  "drop": {
+    "84eb4559d271": "2026-12-09 Skanoteka Jaronowice: not in the announcement",
+    "d92a51e712a5": "2026-12-09 Skanoteka Nagłowice: not in the announcement",
+    "eb00df2ae2c4": "2026-12-09 Skanoteka Konary: not in the announcement",
+    "941d779ee466": "2026-12-09 Skanoteka Ossolin: not in the announcement",
+    "1c759f6cc9e7": "2026-12-09 Skanoteka Pęchów: not in the announcement",
+    "6683abd59b43": "2026-12-09 Skanoteka Rybnica: not in the announcement",
+    "06b8a81ad1e4": "2026-12-09 Skanoteka Koprzywnica (mojż.): not in the announcement",
+    "76c4169ee3cb": "2026-12-09 Skanoteka Koprzywnica (mariaw.): not in the announcement",
+    "23be1aa44acd": "2026-12-09 Skanoteka Koprzywnica (gr.-kat.): not in the announcement",
+    "84f3815469b4": "2026-12-09 Skanoteka Koprzywnica (ewang.): not in the announcement"
+  },
+  "what": {
+    "d1c70d81bf03": "U 1925; MZ 1925-1945",
+    "8e5eb03bb054": "U 1925; MZ 1925-1945",
+    "785fe57c241c": "U 1925; MZ 1925-1930, 1932-1945",
+    "d5f679e5623f": "U 1924-1925; MZ 1924-1945"
+  }
+}
