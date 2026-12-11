@@ -21,6 +21,7 @@ Test: python digest_email.py <saved_message.txt>
 import hashlib, json, re, sys
 
 HEAD = re.compile(r'^(?P<src>[^|]+?) \| (?P<kind>[^|]+?) \|\s*(?P<date>\d{4}-\d\d-\d\d)\s*\|(?P<rest>.*)$')
+NOTE = re.compile(r'^(Missing items|Corrections|Note:|Withdrawn)[^|]*$')  # parts of a correction email
 SECTION = re.compile(r'^(New material|Other items|[^|]*\(site log\)|Wikisource \(|Other sources found|'
                      r'Other new sources|Sources:|Site links:|New sources added|End of |Legend:|[^|]*, \d{4}-\d\d-\d\d)')
 REGION = {'DS': 'dolnośląskie', 'KP': 'kujawsko-pomorskie', 'LB': 'lubelskie', 'LS': 'lubuskie',
@@ -87,7 +88,7 @@ def unwrap(text):
     lines = [l.strip() for l in text.replace('\r', '').split('\n') if l.strip()]
     for ix, line in enumerate(lines):
         nxt = lines[ix + 1] if ix + 1 < len(lines) else ''
-        starts = (line.startswith('- ') or HEAD.match(line) or SECTION.match(line)
+        starts = (line.startswith('- ') or HEAD.match(line) or SECTION.match(line) or NOTE.match(line)
                   or (' | ' in line and not line.startswith(('|', 'http')) and HEAD.match(line + ' ' + nxt)))
         if starts or not out:
             out.append(line)
@@ -119,7 +120,11 @@ def parse(text, msg_date=None):
     items, head, section, heads = [], None, None, []
     dm = re.search(r'^[^|\n]*, (\d{4}-\d\d-\d\d)', text, re.M)
     email_date = msg_date or (dm[1] if dm else None)
+    corr = False  # inside the 'Corrections' part of a correction email
     for line in unwrap(text):
+        if NOTE.match(line):
+            corr = line.startswith('Corrections')
+            continue
         if line.startswith('Site links:') and head is not None:
             head['links'] += [u for u in re.findall(r'https://\S+', line) if not POST_HOST.search(u)]
             continue
@@ -188,6 +193,8 @@ def parse(text, msg_date=None):
             name = re.sub(r'^https?://(www\.)?', '', where.split(';')[0].strip().lower()).split('/')[0]
             if len(cols) > 2 and re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}', name) and not SKIP.search(name):
                 it['source_name'] = name
+        if corr:  # replaces the earlier line for the same place, source and day
+            it['corrects'] = True
         head['items'].append(it)
         items.append(it)
     # links given for a whole post: one link serves all its lines, or one per line in order
