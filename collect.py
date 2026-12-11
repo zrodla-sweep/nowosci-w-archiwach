@@ -477,6 +477,22 @@ def skanoteka_links(items, raw):
     return n
 
 
+def apply_corrections(items, path):
+    """Corrections: a corrected line from a correction email replaces the earlier line for the same
+    source, day and place; corrections.json drops withdrawn items and fixes wrong titles by id."""
+    fixed = {(i['source'], i['date'], i['place']): i['id'] for i in items if i.get('corrects')}
+    items = [i for i in items if fixed.get((i['source'], i['date'], i['place']), i['id']) == i['id']]
+    corr = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    drop, what = corr.get('drop', {}), corr.get('what', {})
+    items = [i for i in items if i['id'] not in drop]
+    for i in items:
+        i.pop('corrects', None)
+        if i['id'] in what:
+            i['what'] = what[i['id']]
+            i['year_from'], i['year_to'] = years_of(i['what'])
+    return items
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default='docs/items.json')
@@ -570,6 +586,7 @@ def main(argv=None):
         items += [i for i in old.values() if i['id'] not in new_ids]
     items = list({i['id']: i for i in items}.values())  # nothing is dropped: older items stay for 'Całość'
     print('skanoteka direct links:', skanoteka_links(items, raw))
+    items = apply_corrections(items, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'corrections.json'))
     print('direct links added:', links.improve(items, gmap))
     import polish  # Polish readings of Cyrillic titles, originals kept in *_orig
     print('Polish readings added:', polish.apply(items))
