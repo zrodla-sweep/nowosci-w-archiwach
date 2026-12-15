@@ -4,7 +4,8 @@ Sources: Geneteka (news.php), genealogie-kresowe.pl (new books), a daily digest 
 (digest_email.py: FamilySearch, GenBaza, state-archive and other announcements),
 NAC's monthly spreadsheet of newly scanned units on szukajwarchiwach, and new archive pages
 on uk.wikisource. Reads each source's own public page (one request per source per run), turns every
-announcement into one item, merges with the previous items.json and keeps a rolling window.
+announcement into one item, merges with the previous items_all.json and keeps a rolling window.
+Writes docs/items_all.json (every kind) and docs/items.json (new scans only).
 
   python collect.py                         # fetch live, update docs/items.json
   python collect.py --from-dir saved/       # parse saved pages (geneteka.html, gk.html)
@@ -317,7 +318,7 @@ def szwa_updates(page, seen, today, since):
         if y0:
             g['years'] += [y0, y1]
     items = []
-    for (day, arch, fond), g in groups.items():
+    for (day, arch, fond, scan), g in groups.items():
         n = len(g['units'])
         what = f"{n} {pl(n, 'jednostka', 'jednostki', 'jednostek')} ze skanami: " + '; '.join(g['titles'])
         place = fond
@@ -349,7 +350,10 @@ UA_ARCH = {  # archive abbreviation -> (Latin abbreviation, place used for watch
 
 def wikisource_new(api_json, since):
     """api_json: the recentchanges answer (rctype=new, Архів: namespace). New pages come in
-    bursts of hundreds, so they are grouped: one item per day, archive and fonds."""
+    bursts of hundreds, so they are grouped: one item per day, archive and fonds. Case pages
+    that link a scan (api_json['scan_pages']) form their own 'scans' item; the rest are new
+    inventory descriptions."""
+    scan_pages = set(api_json.get('scan_pages') or [])
     groups = {}
     for rc in api_json.get('query', {}).get('recentchanges', []):
         title = rc.get('title', '')
@@ -359,24 +363,28 @@ def wikisource_new(api_json, since):
         parts = title[len('Архів:'):].split('/')
         if parts[0] not in UA_ARCH:  # anyone can create wiki pages: only known archives
             continue
-        g = groups.setdefault((day, parts[0], parts[1] if len(parts) > 1 else ''),
-                              dict(n=0, levels=Counter(), names=[]))
+        scan = title in scan_pages
+        g = groups.setdefault((day, parts[0], parts[1] if len(parts) > 1 else '', scan),
+                              dict(n=0, levels=Counter(), names=[], titles=[]))
         g['n'] += 1
+        g['titles'].append(title)
         g['levels'][{1: 'archiwum', 2: 'zespół', 3: 'opis'}.get(len(parts), 'sprawa')] += 1
         m = re.search(r'назва\s*=\s*([^|}]+)', rc.get('comment') or '')
         if m and m[1].strip(' ;.') and len(g['names']) < 2 and m[1].strip() not in g['names']:
             g['names'].append(m[1].strip().rstrip('.…)')[:110])
     items = []
-    for (day, arch, fond), g in groups.items():
+    for (day, arch, fond, scan), g in groups.items():
         lat, place = UA_ARCH.get(arch, (arch, arch))
         lv = ', '.join(f'{n} {pl(n, *forms)}' for lv, forms in
                        [('zespół', ('zespół', 'zespoły', 'zespołów')), ('opis', ('opis', 'opisy', 'opisów')),
                         ('sprawa', ('sprawa', 'sprawy', 'spraw')), ('archiwum', ('strona', 'strony', 'stron'))]
                        for n in [g['levels'][lv]] if n)
-        what = f'Nowe strony w Wikiźródłach: {lv}' + (': ' + '; '.join(g['names']) if g['names'] else '')
-        page = 'Архів:' + arch + (f'/{fond}' if fond else '')
-        items.append(dict(
-            id=iid('wikisource', day, arch, fond), source='wikisource', kind='scans',
+        head = 'Nowe skany w Wikiźródłach' if scan else 'Nowe strony w Wikiźródłach'
+        what = f'{head}: {lv}' + (': ' + '; '.join(g['names']) if g['names'] else '')
+        page = g['titles'][0] if scan and g['n'] == 1 else 'Архів:' + arch + (f'/{fond}' if fond else '')
+        items.append(dict(  # inventory items keep the old ids, so history is not listed twice
+            id=iid('wikisource', day, arch, fond, 'skany') if scan else iid('wikisource', day, arch, fond),
+            source='wikisource', kind='scans' if scan else 'inventory',
             date=day, place=place, region='Ukraina', country='UA', what=what, types=[],
             year_from=None, year_to=None, ref=lat + (f' f. {fond}' if fond else ''),
             url='https://uk.wikisource.org/wiki/' + urllib.parse.quote(page.replace(' ', '_')),
@@ -439,8 +447,40 @@ def fetch_wikisource(data_dir, days=31):
         cont = d.get('continue') or {}
         if 'rccontinue' not in cont:
             break
-    json.dump({'query': {'recentchanges': rc}}, open(f'{data_dir}/wikisource_new.json', 'w'), ensure_ascii=False)
+    scans = wikisource_scan_flags(q, [r.get('title', '') for r in rc], data_dir)
+    json.dump({'query': {'recentchanges': rc}, 'scan_pages': sorted(t for t, v in scans.items() if v)},
+              open(f'{data_dir}/wikisource_new.json', 'w'), ensure_ascii=False)
     return len(rc)
+
+
+WS_SCAN = re.compile(r'link_commons\s*=\s*[^\s|}]|link_FS\s*=\s*https?://|\[\[\s*(c:|:c:)?(File|Файл)\s*:'
+                     r'|familysearch\.org/(ark:|records/images|search/film)|\.(pdf|djvu)\b', re.I)
+
+
+def ws_is_case(title):
+    """Архів:<archive>/<fonds>/<opis>/<case>: the level that holds a scan, if any."""
+    return title.startswith('Архів:') and len(title[len('Архів:'):].split('/')) == 4
+
+
+def wikisource_scan_flags(q, titles, data_dir, max_calls=200):
+    """title -> True when a new case page links a scan (a Commons PDF/DjVu, link_commons,
+    link_FS or a FamilySearch image link). Cached in raw/wikisource_scans.json, so each page is
+    read once; 50 pages a request."""
+    path = os.path.join(data_dir, 'wikisource_scans.json')
+    cache = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    todo = sorted({t for t in titles if ws_is_case(t) and t not in cache})
+    for n in range(0, min(len(todo), max_calls * 50), 50):
+        batch = todo[n:n + 50]
+        d = q(action='query', prop='revisions', rvprop='content', rvslots='main', formatversion='2',
+              titles='|'.join(batch))
+        for pg in d.get('query', {}).get('pages', []):
+            rev = (pg.get('revisions') or [{}])[0]
+            text = rev.get('slots', {}).get('main', {}).get('content') or rev.get('content') or ''
+            cache[pg.get('title', '')] = bool(WS_SCAN.search(text))
+    keep = set(titles)
+    cache = {t: v for t, v in cache.items() if t in keep}  # only the window's pages
+    json.dump(cache, open(path, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+    return cache
 
 
 
@@ -493,9 +533,60 @@ def apply_corrections(items, path):
     return items
 
 
+# ---- content type -------------------------------------------------------------------------
+# kind: scans = new images of archival records; index = name index or search database;
+# transcription = records retyped or abstracted (also editions built on them);
+# inventory = new catalogue/inventory descriptions, no images; print = scans of printed books.
+KINDS = ('scans', 'index', 'transcription', 'inventory', 'print')
+_TRANSCR = re.compile(r'transkryp|przepisan|sumar(y)?iusz|odpis|regest|edycj', re.I)
+_IMAGES = re.compile(r'skan|zdjęć|zdjęcia|obraz(y|ów)|kart\b', re.I)
+_INVENT = re.compile(r'wpis(y|ów) katalogow|inwentarz|opis(y|ów) archiwaln', re.I)
+
+
+def classify(items, overrides=None):
+    """Sets each item's kind by what the item is, not by how the announcement was filed:
+    the sweep and old adapters called many catalogue and transcription items 'scans' or 'index'.
+    Runs over the whole history, so earlier items are relabelled too. overrides: id -> kind."""
+    overrides = overrides or {}
+    n = 0
+    for i in items:
+        src, what = i['source'], i.get('what') or ''
+        site = (i.get('source_name') or '') + ' ' + (i.get('url') or '')
+        k = i.get('kind') if i.get('kind') in KINDS else 'scans'
+        if src in ('geneteka', 'projektmazury'):
+            k = 'index'
+        elif src == 'wikisource':  # case pages linking a scan are grouped as 'Nowe skany ...'
+            k = 'scans' if what.startswith('Nowe skany') else 'inventory'
+        elif src in ('genealogie-kresowe', 'anteacta') or 'genealogie-kresowe.pl' in site:
+            k = 'transcription'
+        elif src in ('yandex', 'metryki', 'archion', 'lvia', 'familysearch'):
+            k = 'scans'
+        elif src in ('szukajwarchiwach', 'genbaza'):
+            # unit titles such as 'Sumariusz' or 'Odpis rejestru' name the scanned book, not a transcription
+            k = 'index' if src == 'genbaza' and k == 'index' else 'scans'
+        elif src != 'other':
+            pass  # a known source keeps the kind it was filed with
+        elif 'archival.name' in site:
+            k = 'index'
+        elif 'fond-vopis-sprava' in site or (_INVENT.search(what) and not _IMAGES.search(what)):
+            k = 'inventory'
+        elif re.search(r'archive\.org|polona\.pl|books\.google', site):
+            k = 'print'
+        elif _TRANSCR.search(what):
+            k = 'transcription'
+        elif k == 'index' and _IMAGES.search(what):
+            k = 'scans'  # images announced as an index
+        k = overrides.get(i['id'], k)
+        if k != i.get('kind'):
+            i['kind'] = k
+            n += 1
+    return n
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default='docs/items.json')
+    ap.add_argument('--out', default='docs/items.json')  # new scans only: what the public page shows
+    ap.add_argument('--all-out', default='docs/items_all.json')  # every kind; the merge base
     ap.add_argument('--from-dir')
     ap.add_argument('--extra')
     ap.add_argument('--days', type=int, default=30)
@@ -575,8 +666,9 @@ def main(argv=None):
                 it['year_from'], it['year_to'] = years_of(it['what'])
             items.append(it)
 
-    if os.path.exists(a.out):  # keep earlier items and first-seen dates
-        old = {i['id']: i for i in json.load(open(a.out, encoding='utf-8'))['items']}
+    base = a.all_out if os.path.exists(a.all_out) else a.out  # first run: items.json still holds every kind
+    if os.path.exists(base):  # keep earlier items and first-seen dates
+        old = {i['id']: i for i in json.load(open(base, encoding='utf-8'))['items']}
         for i in items:
             if i['id'] in old and old[i['id']]['date'] < i['date']:
                 i['date'] = old[i['id']]['date']
@@ -587,6 +679,9 @@ def main(argv=None):
     items = list({i['id']: i for i in items}.values())  # nothing is dropped: older items stay for 'Całość'
     print('skanoteka direct links:', skanoteka_links(items, raw))
     items = apply_corrections(items, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'corrections.json'))
+    corr_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'corrections.json')
+    overrides = json.load(open(corr_path, encoding='utf-8')).get('kind', {}) if os.path.exists(corr_path) else {}
+    print('content types set:', classify(items, overrides), dict(Counter(i['kind'] for i in items)))
     print('direct links added:', links.improve(items, gmap))
     import polish  # Polish readings of Cyrillic titles, originals kept in *_orig
     print('Polish readings added:', polish.apply(items))
@@ -598,11 +693,14 @@ def main(argv=None):
             i['hosted_by'] = GK_HOSTED_BY
             i['support_url'] = GK_SUPPORT
     items.sort(key=lambda i: (i['date'], i['source'], i['place']), reverse=True)
-    os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
-    with open(a.out, 'w', encoding='utf-8') as f:
-        json.dump(dict(generated=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), items=items),
-                  f, ensure_ascii=False, separators=(',', ':'))
-    print(len(items), dict(Counter(i['source'] for i in items)), 'no new items from:', failed or 'none')
+    generated = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+    scans = [i for i in items if i['kind'] == 'scans']
+    for path, rows in [(a.all_out, items), (a.out, scans)]:
+        os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(dict(generated=generated, items=rows), f, ensure_ascii=False, separators=(',', ':'))
+    print(len(items), 'items,', len(scans), 'scans in', a.out, dict(Counter(i['source'] for i in scans)),
+          'no new items from:', failed or 'none')
 
 
 if __name__ == '__main__':

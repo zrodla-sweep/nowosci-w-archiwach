@@ -53,7 +53,8 @@ SRC = [  # first token of the "where" column -> source key, default link
 ]
 SKIP = re.compile(r'zrodlacyfrowe|źródła ?cyfrowe', re.I)  # listed on that site itself, never here
 POST_HOST = re.compile(r'https?://([\w-]+\.)?(facebook|fb|instagram|x|twitter|t)\.(com|me|co)/')  # social posts: never kept
-KIND = {'index': 'index', 'scans': 'scans', 'new uploads': 'scans', 'transcription': 'transcription'}
+KIND = {'index': 'index', 'scans': 'scans', 'new uploads': 'scans', 'transcription': 'transcription',
+        'inventory': 'inventory', 'catalogue': 'inventory', 'catalog': 'inventory', 'print': 'print'}
 
 
 def iid(*parts):
