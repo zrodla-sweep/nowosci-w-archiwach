@@ -1,4 +1,4 @@
-# Nightly refresh: reads each source's public page once, updates docs/items.json, commits.
+# Nightly refresh: reads each source's public page once, updates docs/items.json (new scans) and docs/items_all.json (every kind), commits.
 # Needs no secrets: it uses only the built-in GITHUB_TOKEN to push to this repository.
 name: refresh
 on:
@@ -47,7 +47,7 @@ jobs:
       - name: Commit if changed
         run: |
           mkdir -p raw
-          git add docs/items.json raw
+          git add docs/items.json docs/items_all.json raw
           git diff --cached --quiet && { echo "no change"; exit 0; }
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
